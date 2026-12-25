@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Playground giao diện web để thử các API chat tương thích OpenAI."
+    />
+    <meta name="theme-color" content="#f8fafc" />
+    <link rel="icon" href="data:," />
+    <title>API Playground</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="./app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <button id="open-sidebar" class="icon-button mobile-only" type="button" aria-label="Mở cấu hình">☷</button>
+        <div class="brand-icon" aria-hidden="true">&gt;_</div>
+        <div class="brand-copy">
+          <h1>API Playground</h1>
+          <p id="model-badge">GLM-5.4 · token-api.fpt.ai</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button id="mode-toggle" class="mode-button" type="button"><span class="status-dot"></span><span id="mode-label">API thật</span></button>
+        <button id="clear-chat" class="icon-button" type="button" title="Xóa hội thoại" aria-label="Xóa hội thoại">⌫</button>
+        <button id="theme-toggle" class="icon-button" type="button" title="Đổi giao diện sáng/tối" aria-label="Đổi giao diện">◐</button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <div id="backdrop" class="backdrop"></div>
+      <aside id="sidebar" class="sidebar" aria-label="Cấu hình API">
+        <div class="sidebar-mobile-heading">
+          <strong>Cấu hình API &amp; tham số</strong>
+          <button id="close-sidebar" class="icon-button" type="button" aria-label="Đóng cấu hình">×</button>
+        </div>
+        <div class="sidebar-content">
+          <section class="field-group">
+            <label class="section-label">Nhà cung cấp</label>
+            <div class="preset-row">
+              <button class="preset active" type="button" data-preset="fpt">FPT AI</button>
+              <button class="preset" type="button" data-preset="openai">OpenAI</button>
+              <button class="preset" type="button" data-preset="custom">Tùy chỉnh</button>
+            </div>
+          </section>
+
+          <section class="field-group">
+            <label for="endpoint">Endpoint URL</label>
+            <input id="endpoint" type="url" value="https://token-api.fpt.ai/v1/chat/completions" spellcheck="false" />
+            <div class="field-heading">
+              <label for="api-key">API Key (Bearer Token)</label>
+              <span id="key-status" class="warning-text">Chưa nhập</span>
+            </div>
+            <div class="input-with-action">
+              <input id="api-key" type="password" placeholder="Dán token của bạn..." autocomplete="off" />
+              <button id="show-key" class="input-action" type="button" aria-label="Hiện API key">Hiện</button>
+            </div>
+            <label class="checkbox-row">
+              <input id="save-key" type="checkbox" />
+              <span>Lưu key trên trình duyệt này (chỉ nên dùng máy cá nhân)</span>
+            </label>
+            <label for="model">Model</label>
+            <input id="model" type="text" value="GLM-5.4" spellcheck="false" />
+          </section>
+
+          <section class="field-group">
+            <label for="system-prompt">System Prompt <span class="muted">(tùy chọn)</span></label>
+            <textarea id="system-prompt" rows="3" placeholder="Ví dụ: Bạn là trợ lý hữu ích, trả lời bằng tiếng Việt..."></textarea>
+          </section>
+
+          <section class="field-group parameter-group">
+            <div class="section-heading"><span class="section-label">Tham số</span><button id="reset-params" class="text-button" type="button">Mặc định</button></div>
+            <div class="range-field">
+              <div class="field-heading"><label for="temperature">temperature</label><output id="temperature-value">1</output></div>
+              <input id="temperature" type="range" min="0" max="2" step="0.05" value="1" />
+            </div>
+            <div class="range-field">
+              <div class="field-heading"><label for="max-tokens">max_tokens</label><input id="max-tokens-number" class="number-input" type="number" min="1" max="32768" value="1024" /></div>
+              <input id="max-tokens" type="range" min="64" max="8192" step="64" value="1024" />
+            </div>
+            <div class="range-field">
+              <div class="field-heading"><label for="top-p">top_p</label><output id="top-p-value">0.9</output></div>
+              <input id="top-p" type="range" min="0" max="1" step="0.05" value="0.9" />
+            </div>
+            <div class="field-heading">
+              <label class="checkbox-row compact"><input id="enable-top-k" type="checkbox" checked /><span>top_k</span></label>
+              <input id="top-k" class="number-input" type="number" min="0" max="500" value="40" />
+            </div>
+            <div class="range-field">
+              <div class="field-heading"><label for="presence">presence_penalty</label><output id="presence-value">0</output></div>
+              <input id="presence" type="range" min="-2" max="2" step="0.1" value="0" />
+            </div>
+            <div class="range-field">
+              <div class="field-heading"><label for="frequency">frequency_penalty</label><output id="frequency-value">0</output></div>
+              <input id="frequency" type="range" min="-2" max="2" step="0.1" value="0" />
+            </div>
+            <div class="range-field">
+              <div class="field-heading">
+                <label class="checkbox-row compact"><input id="enable-stop" type="checkbox" checked /><span>stop</span></label>
+                <span class="muted small">chuỗi dừng</span>
+              </div>
+              <input id="stop" type="text" value="END" />
+            </div>
+            <div class="field-heading stream-row">
+              <div><label for="stream">stream</label><p class="muted small">Hiển thị phản hồi theo thời gian thực</p></div>
+              <input id="stream" type="checkbox" role="switch" checked />
+            </div>
+          </section>
+        </div>
+      </aside>
+
+      <main class="main-panel">
+        <nav class="tabs" aria-label="Các chế độ xem">
+          <button class="tab active" type="button" data-tab="chat">Chat</button>
+          <button class="tab" type="button" data-tab="curl">cURL &amp; JSON</button>
+          <button class="tab" type="button" data-tab="inspector">Response Raw</button>
+        </nav>
+
+        <section id="panel-chat" class="panel chat-panel">
+          <div id="messages" class="messages">
+            <div id="empty-state" class="empty-state">
+              <div class="sparkle" aria-hidden="true">✳</div>
+              <h2>Sẵn sàng thử nghiệm API</h2>
+              <p>Nhập API Key ở cột bên trái hoặc bật <strong>Mô phỏng</strong> để thử giao diện, sau đó gửi câu hỏi đầu tiên.</p>
+              <div class="suggestions">
+                <button type="button" class="suggestion" data-prompt="Hố đen hình thành như thế nào?">
+                  <strong>Hố đen hình thành thế nào?</strong><span>Hỏi AI giải thích về vũ trụ</span>
+                </button>
+                <button type="button" class="suggestion" data-prompt="Giải thích sự khác nhau giữa temperature và top_p trong LLM bằng ví dụ ngắn gọn.">
+                  <strong>Giải thích tham số LLM</strong><span>Khác nhau giữa temperature và top_p</span>
+                </button>
+              </div>
+            </div>
+            <div id="message-list" class="message-list"></div>
+          </div>
+          <div class="composer-wrap">
+            <form id="chat-form" class="composer">
+              <textarea id="prompt" rows="1" placeholder="Nhập tin nhắn... (Enter gửi, Shift+Enter xuống dòng)"></textarea>
+              <button id="stop-request" class="button danger hidden" type="button">Dừng</button>
+              <button id="send" class="button primary" type="submit">Gửi <span aria-hidden="true">↑</span></button>
+            </form>
+            <div class="composer-meta"><span id="composer-hint">API key chỉ được giữ trong phiên hiện tại.</span><span id="message-count">0 tin nhắn</span></div>
+          </div>
+        </section>
+
+        <section id="panel-curl" class="panel scroll-panel hidden">
+          <div class="content-column">
+            <div class="panel-heading">
+              <div><h2>Lệnh cURL đồng bộ trực tiếp</h2><p>Mọi thay đổi cấu hình và nội dung chat sẽ tự động cập nhật.</p></div>
+              <label class="checkbox-row"><input id="reveal-key" type="checkbox" /><span>Hiện API key trong lệnh</span></label>
+            </div>
+            <div class="code-card"><div class="code-heading"><span>bash (cURL)</span><button class="copy-button" type="button" data-copy="curl-preview">Sao chép</button></div><pre id="curl-preview"></pre></div>
+            <div class="code-card"><div class="code-heading"><span>Request Body (JSON)</span><button class="copy-button" type="button" data-copy="json-preview">Sao chép</button></div><pre id="json-preview"></pre></div>
+          </div>
+        </section>
+
+        <section id="panel-inspector" class="panel scroll-panel hidden">
+          <div class="content-column">
+            <div class="panel-heading"><div><h2>Response Raw / SSE Inspector</h2><p>Theo dõi trạng thái HTTP, thời gian phản hồi và dữ liệu gần nhất.</p></div><span id="request-status" class="badge">Chưa có request</span></div>
+            <div class="stats">
+              <div><span>Thời gian phản hồi</span><strong id="latency">—</strong></div>
+              <div><span>Số chunk / phản hồi</span><strong id="chunks">—</strong></div>
+              <div><span>Độ dài văn bản</span><strong id="characters">—</strong></div>
+            </div>
+            <div class="code-card"><div class="code-heading"><span>Raw Response / SSE Events</span><button class="copy-button" type="button" data-copy="raw-preview">Sao chép</button></div><pre id="raw-preview" class="raw-preview">// Chưa có dữ liệu. Hãy gửi tin nhắn ở tab Chat.</pre></div>
+          </div>
+        </section>
+      </main>
+    </div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

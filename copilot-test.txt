@@ -1,0 +1,3 @@
+GitHub Connector write test
+Branch: test/copilot-connector-20261226
+Purpose: Verify file creation and commit via Microsoft 365 Copilot.

@@ -1,0 +1,2 @@
+Temporary marker for verifying Cloudflare Pages automatic deployment from a GitHub push to main.
+Created for deployment verification on 2026-12-28.

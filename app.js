@@ -437,6 +437,12 @@
   });
   $("close-sidebar").addEventListener("click", closeSidebar);
   $("backdrop").addEventListener("click", closeSidebar);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeSidebar();
+  });
+  window.addEventListener("resize", () => {
+    if (window.innerWidth > 760) closeSidebar();
+  });
 
   loadConfig();
   try { document.body.classList.toggle("dark", localStorage.getItem(`${storageKey}_dark`) === "true"); } catch {}

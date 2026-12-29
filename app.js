@@ -362,6 +362,7 @@
     state.activeTab = tab;
     document.querySelectorAll(".tab").forEach((button) => button.classList.toggle("active", button.dataset.tab === tab));
     document.querySelectorAll(".panel").forEach((panel) => panel.classList.toggle("hidden", panel.id !== `panel-${tab}`));
+    if (tab === "curl") syncUI(); // Pick up the unsent prompt in the previews.
   }
 
   document.querySelectorAll(".preset").forEach((button) => button.addEventListener("click", () => {
@@ -392,11 +393,12 @@
       toast("Không thể sao chép. Hãy cấp quyền clipboard cho trang.");
     }
   }));
-  document.querySelectorAll(".preset, input, textarea").forEach((node) => {
+  // The prompt and max_tokens inputs have their own listeners below.
+  document.querySelectorAll("input, textarea").forEach((node) => {
+    if (["prompt", "max-tokens", "max-tokens-number"].includes(node.id)) return;
     node.addEventListener("input", syncUI);
     node.addEventListener("change", syncUI);
   });
-  fields.temperature.addEventListener("input", syncUI);
   fields.endpoint.addEventListener("change", () => {
     switchKey();
     syncPreset();
@@ -414,7 +416,6 @@
   $("prompt").addEventListener("input", () => {
     $("prompt").style.height = "auto";
     $("prompt").style.height = `${Math.min($("prompt").scrollHeight, 140)}px`;
-    if (state.activeTab === "curl") syncUI();
   });
   $("prompt").addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey) {
@@ -432,7 +433,6 @@
     fields.key.type = fields.key.type === "password" ? "text" : "password";
     $("show-key").textContent = fields.key.type === "password" ? "Hiện" : "Ẩn";
   });
-  $("reveal-key").addEventListener("change", syncUI);
   $("reset-params").addEventListener("click", () => {
     fields.temperature.value = "1";
     fields.maxTokens.value = "1024";

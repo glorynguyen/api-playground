@@ -11,6 +11,7 @@
     <link rel="icon" href="data:," />
     <title>API Playground</title>
     <link rel="stylesheet" href="./styles.css" />
+    <script src="./sse-parser.js" defer></script>
     <script src="./app.js" defer></script>
   </head>
   <body>
@@ -99,7 +100,7 @@
             </div>
             <div class="range-field">
               <div class="field-heading">
-                <label class="checkbox-row compact"><input id="enable-stop" type="checkbox" checked /><span>stop</span></label>
+                <label class="checkbox-row compact"><input id="enable-stop" type="checkbox" /><span>stop</span></label>
                 <span class="muted small">chuỗi dừng</span>
               </div>
               <input id="stop" type="text" value="END" />

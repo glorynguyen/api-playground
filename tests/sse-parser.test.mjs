@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { consumeSse } from '../sse-parser.mjs';
+import '../sse-parser.js';
+const { consumeSse } = globalThis;
 const streamOf = (...chunks) => new ReadableStream({
   start(controller) { for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk)); controller.close(); }
 });

@@ -3,8 +3,8 @@
 
   const $ = (id) => document.getElementById(id);
   const presets = {
-    fpt: { endpoint: "https://token-api.fpt.ai/v1/chat/completions", model: "GLM-5.4", topK: true, stop: true },
-    openai: { endpoint: "https://api.openai.com/v1/chat/completions", model: "gpt-4o-mini", topK: false, stop: false },
+    fpt: { endpoint: "https://token-api.fpt.ai/v1/chat/completions", model: "GLM-5.4", topK: true },
+    openai: { endpoint: "https://api.openai.com/v1/chat/completions", model: "gpt-4o-mini", topK: false },
     custom: null,
   };
   const storageKey = "openai_compat_playground_v1";
@@ -19,6 +19,8 @@
     latency: null,
     chunks: 0,
     chars: 0,
+    keys: {},
+    keyOrigin: "",
   };
   const fields = {
     endpoint: $("endpoint"), key: $("api-key"), model: $("model"), system: $("system-prompt"),
@@ -44,15 +46,36 @@
     }
   }
 
+  function originOf(url) {
+    try { return new URL(url).origin; } catch { return ""; }
+  }
+
+  // Each API key belongs to one origin, so it is never carried over to another provider.
+  function switchKey() {
+    const next = originOf(fields.endpoint.value.trim());
+    if (next === state.keyOrigin) return;
+    if (state.keyOrigin) state.keys[state.keyOrigin] = fields.key.value;
+    fields.key.value = state.keys[next] ?? (state.keyOrigin ? "" : fields.key.value);
+    state.keyOrigin = next;
+  }
+
+  function syncPreset() {
+    const endpoint = fields.endpoint.value.trim();
+    const match = Object.keys(presets).find((name) => presets[name]?.endpoint === endpoint) || "custom";
+    document.querySelectorAll(".preset").forEach((item) => item.classList.toggle("active", item.dataset.preset === match));
+  }
+
   function saveConfig() {
+    if (state.keyOrigin) state.keys[state.keyOrigin] = fields.key.value;
     const config = {
+      version: 2,
       endpoint: fields.endpoint.value.trim(), model: fields.model.value.trim(),
       system: fields.system.value, temperature: Number(fields.temperature.value),
       maxTokens: Number(fields.maxTokens.value) || 1024, topP: Number(fields.topP.value),
       enableTopK: fields.enableTopK.checked, topK: Number(fields.topK.value),
       presence: Number(fields.presence.value), frequency: Number(fields.frequency.value),
       enableStop: fields.enableStop.checked, stop: fields.stop.value, stream: fields.stream.checked,
-      saveKey: fields.saveKey.checked, apiKey: fields.saveKey.checked ? fields.key.value : "",
+      saveKey: fields.saveKey.checked, apiKeys: fields.saveKey.checked ? state.keys : {},
     };
     try {
       localStorage.setItem(storageKey, JSON.stringify(config));
@@ -74,14 +97,20 @@
       if (saved[prop] !== undefined && input.type === "checkbox") input.checked = Boolean(saved[prop]);
       else if (saved[prop] !== undefined) input.value = saved[prop];
     }
-    if (saved.saveKey && typeof saved.apiKey === "string") fields.key.value = saved.apiKey;
+    // Older configs enabled stop="END" by default, which truncated replies.
+    if (!saved.version && saved.stop === "END") fields.enableStop.checked = false;
+    if (saved.saveKey) {
+      state.keys = { ...saved.apiKeys };
+      const key = state.keys[originOf(fields.endpoint.value.trim())] ?? saved.apiKey;
+      if (typeof key === "string") fields.key.value = key;
+    }
     state.stream = fields.stream.checked;
   }
 
   function payload(messages) {
     const entries = [];
     if (fields.system.value.trim()) entries.push({ role: "system", content: fields.system.value.trim() });
-    entries.push(...messages.filter((message) => ["user", "assistant"].includes(message.role) && message.content)
+    entries.push(...messages.filter((message) => ["user", "assistant"].includes(message.role) && message.content && !message.placeholder)
       .map(({ role, content }) => ({ role, content })));
     const body = {
       model: fields.model.value.trim() || "GLM-5.4",
@@ -269,6 +298,7 @@
         await runDemo(assistant, question, started);
         return;
       }
+      switchKey();
       const endpoint = fields.endpoint.value.trim();
       if (!fields.key.value.trim()) throw new Error("Bạn chưa nhập API Key. Hãy nhập Bearer token hoặc bật chế độ Mô phỏng.");
       let url;
@@ -306,10 +336,14 @@
       updateInspector();
     } catch (error) {
       if (error.name === "AbortError") {
-        if (!assistant.content) assistant.content = "(Đã dừng phản hồi)";
+        if (!assistant.content) {
+          assistant.content = "(Đã dừng phản hồi)";
+          assistant.placeholder = true;
+        }
         toast("Đã dừng phản hồi");
       } else {
-        state.messages = state.messages.filter((message) => message !== assistant);
+        // Keep any text that had already streamed in.
+        if (!assistant.content) state.messages = state.messages.filter((message) => message !== assistant);
         state.messages.push({ role: "error", content: error.message === "Failed to fetch"
           ? "Không thể kết nối từ trình duyệt. Có thể do lỗi mạng hoặc CORS; hãy kiểm tra endpoint hoặc dùng lệnh cURL."
           : error.message });
@@ -337,9 +371,8 @@
       fields.endpoint.value = preset.endpoint;
       fields.model.value = preset.model;
       fields.enableTopK.checked = preset.topK;
-      fields.enableStop.checked = preset.stop;
-      if (!preset.stop) fields.stop.value = "";
-      else if (!fields.stop.value) fields.stop.value = "END";
+      fields.enableStop.checked = false;
+      switchKey();
       if (button.dataset.preset === "openai") fields.topK.value = "40";
       toast(`Đã áp dụng preset ${button.textContent}`);
     }
@@ -364,6 +397,11 @@
     node.addEventListener("change", syncUI);
   });
   fields.temperature.addEventListener("input", syncUI);
+  fields.endpoint.addEventListener("change", () => {
+    switchKey();
+    syncPreset();
+    syncUI();
+  });
   fields.maxTokens.addEventListener("input", () => {
     $("max-tokens").value = Math.min(8192, Math.max(64, Number(fields.maxTokens.value) || 64));
     syncUI();
@@ -404,7 +442,7 @@
     fields.topK.value = "40";
     fields.presence.value = "0";
     fields.frequency.value = "0";
-    fields.enableStop.checked = true;
+    fields.enableStop.checked = false;
     fields.stop.value = "END";
     fields.stream.checked = true;
     syncUI();
@@ -444,7 +482,11 @@
     if (window.innerWidth > 760) closeSidebar();
   });
 
+  fields.enableStop.checked = false; // stop sequences are opt-in
   loadConfig();
+  state.keyOrigin = originOf(fields.endpoint.value.trim());
+  $("max-tokens").value = fields.maxTokens.value;
+  syncPreset();
   try { document.body.classList.toggle("dark", localStorage.getItem(`${storageKey}_dark`) === "true"); } catch {}
   syncUI();
   updateInspector();

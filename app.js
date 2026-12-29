@@ -122,6 +122,8 @@
       frequency_penalty: Number(fields.frequency.value),
       stream: fields.stream.checked,
     };
+    // OpenAI only reports usage for streams when asked; other providers may reject the option.
+    if (body.stream && originOf(fields.endpoint.value.trim()) === "https://api.openai.com") body.stream_options = { include_usage: true };
     if (fields.enableTopK.checked) body.top_k = Number(fields.topK.value) || 0;
     if (fields.enableStop.checked && fields.stop.value.trim()) body.stop = fields.stop.value.trim();
     return body;
@@ -195,7 +197,8 @@
       if (message.meta) {
         const meta = document.createElement("div");
         meta.className = "message-meta";
-        meta.textContent = `${message.meta.model} · ${message.meta.latency} ms · ${message.meta.stream ? "stream" : "json"}${message.meta.demo ? " · mô phỏng" : ""}`;
+        const { model, latency, stream, demo, details = [] } = message.meta;
+        meta.textContent = [model, `${latency} ms`, stream ? "stream" : "json", ...(demo ? ["mô phỏng"] : []), ...details].join(" · ");
         bubble.append(meta);
       }
       row.append(bubble);
@@ -257,26 +260,59 @@
     updateInspector();
   }
 
-  function parseSseData(data) {
-    const parsed = JSON.parse(data);
-    return parsed?.choices?.[0]?.delta?.content ?? parsed?.choices?.[0]?.text ?? "";
+  function errorText(error) {
+    return typeof error === "string" ? error : error?.message || JSON.stringify(error);
   }
 
-  async function readStream(response, assistant) {
+  function describeReply({ ttft, finish, usage }) {
+    const warnings = { length: " ⚠ bị cắt do max_tokens", content_filter: " ⚠ bị lọc nội dung" };
+    const details = [];
+    if (ttft != null) details.push(`token đầu ${ttft} ms`);
+    if (finish) details.push(`finish_reason: ${finish}${warnings[finish] || ""}`);
+    if (usage) details.push(`token: ${usage.prompt_tokens ?? "?"} vào, ${usage.completion_tokens ?? "?"} ra`);
+    return details;
+  }
+
+  async function readStream(response, assistant, started) {
     const rawLines = [];
-    let count = 0;
-    const { done } = await consumeSse(response.body, (data) => {
-      if (rawLines.length < 60) rawLines.push(`data: ${data}`);
-      else if (rawLines.length === 60) rawLines.push("... (đã cắt bớt log hiển thị)");
-      let text;
-      try { text = parseSseData(data); } catch { return; } // Ignore non-JSON events.
-      if (!text) return;
-      assistant.content += text;
-      count++;
-      scheduleStreamRender(assistant);
-    }, { signal: state.controller?.signal });
-    if (done) rawLines.push("data: [DONE]");
-    return { raw: rawLines.join("\n"), count };
+    const reply = { count: 0, ttft: null, finish: null, usage: null };
+    let failure = null;
+    try {
+      const { done } = await consumeSse(response.body, (data) => {
+        if (rawLines.length < 60) rawLines.push(`data: ${data}`);
+        else if (rawLines.length === 60) rawLines.push("... (đã cắt bớt log hiển thị)");
+        let event;
+        try { event = JSON.parse(data); } catch { return; } // Ignore non-JSON events.
+        if (event?.error) {
+          failure ??= errorText(event.error);
+          if (rawLines.length > 60) rawLines.push(`data: ${data}`); // Always keep the error.
+          return;
+        }
+        const choice = event?.choices?.[0];
+        reply.finish = choice?.finish_reason ?? reply.finish;
+        reply.usage = event?.usage ?? reply.usage;
+        const text = choice?.delta?.content ?? choice?.text ?? "";
+        if (reply.ttft === null && (text || choice?.delta?.reasoning_content)) reply.ttft = Math.round(performance.now() - started);
+        if (!text) return;
+        assistant.content += text;
+        reply.count++;
+        scheduleStreamRender(assistant);
+      }, { signal: state.controller?.signal });
+      if (done) rawLines.push("data: [DONE]");
+    } finally {
+      state.raw = rawLines.join("\n"); // Keep the log even when the stream fails.
+    }
+    if (failure) throw new Error(`Lỗi trong stream: ${failure}`);
+    return reply;
+  }
+
+  async function readJson(response, assistant) {
+    const json = await response.json();
+    state.raw = JSON.stringify(json, null, 2);
+    if (json?.error) throw new Error(`API trả lỗi: ${errorText(json.error)}`);
+    const choice = json?.choices?.[0];
+    assistant.content = choice?.message?.content ?? choice?.text ?? "";
+    return { count: 1, ttft: null, finish: choice?.finish_reason, usage: json?.usage };
   }
 
   async function handleSend(event) {
@@ -290,6 +326,8 @@
     state.messages.push(assistant);
     state.controller = new AbortController();
     const started = performance.now();
+    Object.assign(state, { raw: "", status: "", latency: null, chunks: 0, chars: 0 });
+    updateInspector();
     setGenerating(true);
     syncUI();
     renderMessages();
@@ -318,20 +356,18 @@
         updateInspector();
         throw new Error(`HTTP ${response.status} ${response.statusText}${text ? `\n${text.slice(0, 600)}` : ""}`);
       }
-      let raw, count;
-      if (fields.stream.checked && response.body) {
-        ({ raw, count } = await readStream(response, assistant));
-      } else {
-        const json = await response.json();
-        raw = JSON.stringify(json, null, 2);
-        assistant.content = json?.choices?.[0]?.message?.content ?? json?.choices?.[0]?.text ?? "(Phản hồi không có nội dung text)";
-        count = 1;
+      // Some providers ignore stream=true and answer with plain JSON.
+      const isJson = response.headers.get("content-type")?.includes("application/json");
+      const streamed = fields.stream.checked && Boolean(response.body) && !isJson;
+      const reply = streamed ? await readStream(response, assistant, started) : await readJson(response, assistant);
+      if (!assistant.content) {
+        assistant.content = "(Phản hồi không có nội dung text)";
+        assistant.placeholder = true;
       }
       state.latency = Math.round(performance.now() - started);
-      state.chunks = count;
-      state.chars = assistant.content.length;
-      state.raw = raw;
-      assistant.meta = { model: body.model, latency: state.latency, stream: fields.stream.checked, demo: false };
+      state.chunks = reply.count;
+      state.chars = assistant.placeholder ? 0 : assistant.content.length;
+      assistant.meta = { model: body.model, latency: state.latency, stream: streamed, demo: false, details: describeReply(reply) };
       renderMessages();
       updateInspector();
     } catch (error) {

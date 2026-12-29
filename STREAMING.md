@@ -1,5 +1,7 @@
-# Streaming improvement (incremental)
+# Streaming
 
-`sse-parser.mjs` provides a reusable, tested SSE byte-stream parser supporting chunk boundaries, CRLF, multiline data, comments, `[DONE]`, and abort signals. Tests: `node --test tests/*.test.mjs`.
+`app.js` reads streaming replies with `consumeSse()` from `sse-parser.js`, which handles chunk boundaries, CRLF, multiline data, comments, `[DONE]`, and abort signals. As the SSE format requires, events are separated by blank lines.
 
-**Integration pending:** `app.js` currently uses its own `readStream()` implementation. This PR introduces the parser and tests without changing the live UI. A follow-up should import `consumeSse` from `app.js` (using a module script in `index.html`), parse JSON events in the callback, and batch updates to the active message using `requestAnimationFrame` instead of rebuilding the whole message list for every token. Test in browsers against a real streaming endpoint before removing the old parser.
+While a reply streams, only its message bubble is updated, once per animation frame.
+
+Tests: `node --test tests/*.test.mjs`.

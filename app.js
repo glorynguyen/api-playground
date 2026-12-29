@@ -162,7 +162,27 @@
     saveConfig();
   }
 
+  const bubbles = new WeakMap();
+  let streamFrame = 0;
+
+  // While streaming, update only the active bubble, at most once per frame.
+  function scheduleStreamRender(message) {
+    if (streamFrame) return;
+    streamFrame = requestAnimationFrame(() => {
+      streamFrame = 0;
+      const bubble = bubbles.get(message);
+      if (!bubble) return;
+      const box = $("messages");
+      const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+      bubble.textContent = message.content;
+      if (atBottom) box.scrollTop = box.scrollHeight;
+    });
+  }
+
   function renderMessages() {
+    // A pending frame would overwrite the metadata added by this full render.
+    cancelAnimationFrame(streamFrame);
+    streamFrame = 0;
     const list = $("message-list");
     list.replaceChildren();
     for (const message of state.messages) {
@@ -171,6 +191,7 @@
       const bubble = document.createElement("div");
       bubble.className = "message-bubble";
       bubble.textContent = message.content;
+      bubbles.set(message, bubble);
       if (message.meta) {
         const meta = document.createElement("div");
         meta.className = "message-meta";
@@ -215,7 +236,7 @@
         assistant.content += word;
         count++;
         if (count <= 30) raw.push(`data: ${JSON.stringify({ choices: [{ delta: { content: word } }] })}`);
-        renderMessages();
+        scheduleStreamRender(assistant);
         await new Promise((resolve) => setTimeout(resolve, 18));
       }
       if (count > 30) raw.push(`... (${count - 30} chunks tiếp theo)`);
@@ -237,45 +258,24 @@
   }
 
   function parseSseData(data) {
-    if (data === "[DONE]") return "";
     const parsed = JSON.parse(data);
     return parsed?.choices?.[0]?.delta?.content ?? parsed?.choices?.[0]?.text ?? "";
   }
 
   async function readStream(response, assistant) {
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let rawLines = [];
+    const rawLines = [];
     let count = 0;
-    const consume = (line) => {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith("data:")) return;
-      if (rawLines.length < 60) rawLines.push(trimmed);
-      const data = trimmed.slice(5).trim();
-      if (!data || data === "[DONE]") return;
-      try {
-        const text = parseSseData(data);
-        if (text) {
-          assistant.content += text;
-          count++;
-          renderMessages();
-        }
-      } catch {
-        // Ignore non-JSON SSE data events.
-      }
-    };
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() || "";
-      lines.forEach(consume);
-    }
-    buffer += decoder.decode();
-    if (buffer) consume(buffer);
-    if (rawLines.length >= 60) rawLines.push("... (đã cắt bớt log hiển thị)");
+    const { done } = await consumeSse(response.body, (data) => {
+      if (rawLines.length < 60) rawLines.push(`data: ${data}`);
+      else if (rawLines.length === 60) rawLines.push("... (đã cắt bớt log hiển thị)");
+      let text;
+      try { text = parseSseData(data); } catch { return; } // Ignore non-JSON events.
+      if (!text) return;
+      assistant.content += text;
+      count++;
+      scheduleStreamRender(assistant);
+    }, { signal: state.controller?.signal });
+    if (done) rawLines.push("data: [DONE]");
     return { raw: rawLines.join("\n"), count };
   }
 
@@ -482,7 +482,6 @@
     if (window.innerWidth > 760) closeSidebar();
   });
 
-  fields.enableStop.checked = false; // stop sequences are opt-in
   loadConfig();
   state.keyOrigin = originOf(fields.endpoint.value.trim());
   $("max-tokens").value = fields.maxTokens.value;

@@ -142,6 +142,22 @@
     ].join("\n");
   }
 
+  // OpenAI-style APIs list their models next to the chat endpoint.
+  async function fetchModels({ endpoint, key, fetch }) {
+    const url = new URL(endpoint);
+    const path = url.pathname.replace(/\/chat\/completions\/?$/, "/models");
+    if (url.protocol !== "https:" || path === url.pathname) throw new Error("Endpoint cần là https:// và kết thúc bằng /chat/completions.");
+    url.pathname = path;
+    const response = await fetch(url.href, { headers: { Authorization: `Bearer ${key}` } });
+    if (!response.ok) throw new Error(redact(`HTTP ${response.status}: ${(await response.text()).slice(0, 200)}`, key));
+    const json = await response.json();
+    const list = Array.isArray(json) ? json : json?.data;
+    const ids = Array.isArray(list) ? list.map((item) => item?.id).filter((id) => typeof id === "string" && id) : [];
+    if (!ids.length) throw new Error("API không trả về danh sách model.");
+    return [...new Set(ids)].sort();
+  }
+
+  globalThis.fetchModels = fetchModels;
   globalThis.buildCompatReport = buildCompatReport;
   globalThis.runCompatChecks = runCompatChecks;
   if (typeof document === "undefined") return;
@@ -230,5 +246,60 @@
     copyButton.textContent = "Sao chép báo cáo";
     copyButton.classList.toggle("hidden", rows.length === 0);
     controller = null;
+  });
+
+  const listButton = document.createElement("button");
+  listButton.type = "button";
+  listButton.className = "text-button";
+  listButton.textContent = "Lấy danh sách model";
+  const picker = document.createElement("select");
+  picker.className = "hidden";
+  picker.style.width = "100%";
+  picker.style.fontSize = "16px"; // Smaller text makes iOS zoom in on focus.
+  picker.setAttribute("aria-label", "Chọn model");
+  const listStatus = document.createElement("p");
+  listStatus.className = "muted small";
+  listStatus.setAttribute("role", "status");
+  $("model").after(listButton, picker, listStatus);
+
+  // A list belongs to one endpoint and key, so drop it when either changes.
+  let listVersion = 0;
+  function clearModels() {
+    listVersion++;
+    picker.classList.add("hidden");
+    picker.replaceChildren();
+    listStatus.textContent = "";
+    listButton.disabled = false;
+  }
+  for (const id of ["endpoint", "api-key"]) $(id).addEventListener("input", clearModels);
+  document.querySelectorAll(".preset").forEach((button) => button.addEventListener("click", clearModels));
+
+  listButton.addEventListener("click", async () => {
+    clearModels();
+    const version = listVersion;
+    const endpoint = $("endpoint").value.trim();
+    const key = $("api-key").value.trim();
+    if (!key) {
+      listStatus.textContent = "Cần nhập API key trước.";
+      return;
+    }
+    listButton.disabled = true;
+    listStatus.textContent = "Đang tải…";
+    try {
+      const ids = await fetchModels({ endpoint, key, fetch: (...args) => fetch(...args) });
+      if (version !== listVersion) return;
+      picker.append(new Option(`Chọn trong ${ids.length} model…`, ""), ...ids.map((id) => new Option(id, id)));
+      picker.classList.remove("hidden");
+      listStatus.textContent = "";
+    } catch (error) {
+      if (version === listVersion) listStatus.textContent = error.message;
+    }
+    if (version === listVersion) listButton.disabled = false;
+  });
+
+  picker.addEventListener("change", () => {
+    if (!picker.value) return;
+    $("model").value = picker.value;
+    $("model").dispatchEvent(new Event("input", { bubbles: true }));
   });
 })();

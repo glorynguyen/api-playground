@@ -2,6 +2,14 @@
 
 Static, client-side playground for chat-completion endpoints compatible with the OpenAI request format. No build step or package installation is required.
 
+## Features
+
+- Streaming chat with time-to-first-token, usage and `finish_reason` stats.
+- Markdown rendering for replies, with copyable code blocks. Content is rendered with `textContent` only and a Content Security Policy is set in `index.html`, so model output cannot inject markup.
+- The conversation survives a page reload (stored in this browser's local storage; use **Xóa hội thoại** to remove it).
+- Live cURL / JSON export of the next request and a raw SSE inspector.
+- Compatibility checks for OpenAI-style endpoints (stream, stop, max_tokens, JSON mode, tool calling).
+
 ## Run locally
 
 Open `index.html` in a browser, or serve this directory with any static web server, for example:

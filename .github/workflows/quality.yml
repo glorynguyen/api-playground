@@ -14,4 +14,7 @@ jobs:
         with:
           node-version: '22'
       - run: node --check app.js
+      - run: node --check sse-parser.js
+      - run: node --check compat.js
+      - run: node --check markdown.js
       - run: node --test tests/*.test.mjs

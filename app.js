@@ -46,6 +46,45 @@
     }
   }
 
+  const chatKey = `${storageKey}_chat_v1`;
+
+  // The conversation survives a reload; saving happens after full renders only,
+  // not per streamed token.
+  function saveChat() {
+    try {
+      localStorage.setItem(chatKey, JSON.stringify(state.messages));
+    } catch {
+      toast("Không thể lưu hội thoại trong trình duyệt này");
+    }
+  }
+
+  function loadChat() {
+    try {
+      const stored = localStorage.getItem(chatKey);
+      if (!stored) return;
+      const saved = JSON.parse(stored);
+      if (!Array.isArray(saved)) {
+        toast("Không thể tải hội thoại đã lưu trong trình duyệt");
+        return;
+      }
+      state.messages = saved.flatMap((message) => {
+        if (!message || !["user", "assistant", "error"].includes(message.role) || typeof message.content !== "string") return [];
+        const restored = { role: message.role, content: message.content };
+        if (message.placeholder === true) restored.placeholder = true;
+        const meta = message.meta;
+        if (meta && typeof meta.model === "string" && Number.isFinite(meta.latency)
+          && typeof meta.stream === "boolean" && typeof meta.demo === "boolean"
+          && (meta.details === undefined || (Array.isArray(meta.details) && meta.details.every((detail) => typeof detail === "string")))) {
+          restored.meta = { model: meta.model, latency: meta.latency, stream: meta.stream, demo: meta.demo, details: meta.details || [] };
+        }
+        return [restored];
+      });
+      if (state.messages.length !== saved.length) toast("Một số tin nhắn đã lưu không hợp lệ và bị bỏ qua");
+    } catch {
+      toast("Không thể tải hội thoại đã lưu trong trình duyệt");
+    }
+  }
+
   function originOf(url) {
     try { return new URL(url).origin; } catch { return ""; }
   }
@@ -172,11 +211,11 @@
     if (streamFrame) return;
     streamFrame = requestAnimationFrame(() => {
       streamFrame = 0;
-      const bubble = bubbles.get(message);
-      if (!bubble) return;
+      const content = bubbles.get(message);
+      if (!content) return;
       const box = $("messages");
       const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-      bubble.textContent = message.content;
+      renderMarkdown(content, message.content);
       if (atBottom) box.scrollTop = box.scrollHeight;
     });
   }
@@ -192,8 +231,11 @@
       row.className = `message ${message.role === "user" ? "user" : message.role === "error" ? "error" : "assistant"}`;
       const bubble = document.createElement("div");
       bubble.className = "message-bubble";
-      bubble.textContent = message.content;
-      bubbles.set(message, bubble);
+      const content = document.createElement("div");
+      content.className = "md-content";
+      renderMarkdown(content, message.content);
+      bubbles.set(message, content);
+      bubble.append(content);
       if (message.meta) {
         const meta = document.createElement("div");
         meta.className = "message-meta";
@@ -205,6 +247,7 @@
       list.append(row);
     }
     $("messages").scrollTop = $("messages").scrollHeight;
+    saveChat();
   }
 
   function updateInspector() {
@@ -429,6 +472,17 @@
       toast("Không thể sao chép. Hãy cấp quyền clipboard cho trang.");
     }
   }));
+  $("message-list").addEventListener("click", async (event) => {
+    const button = event.target.closest(".code-copy");
+    if (!button) return;
+    const text = button.closest(".md-code")?.querySelector("pre")?.textContent ?? "";
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("Đã sao chép vào clipboard");
+    } catch {
+      toast("Không thể sao chép. Hãy cấp quyền clipboard cho trang.");
+    }
+  });
   // The prompt and max_tokens inputs have their own listeners below.
   document.querySelectorAll("input, textarea").forEach((node) => {
     if (["prompt", "max-tokens", "max-tokens-number"].includes(node.id)) return;
@@ -497,10 +551,12 @@
     syncUI();
     toast("Đã xóa lịch sử hội thoại");
   });
-  $("theme-toggle").addEventListener("click", () => {
-    document.body.classList.toggle("dark");
-    try { localStorage.setItem(`${storageKey}_dark`, String(document.body.classList.contains("dark"))); } catch {}
-  });
+  function applyTheme(dark) {
+    document.body.classList.toggle("dark", dark);
+    document.querySelector('meta[name="theme-color"]').setAttribute("content", dark ? "#020617" : "#f8fafc");
+    try { localStorage.setItem(`${storageKey}_dark`, String(dark)); } catch {}
+  }
+  $("theme-toggle").addEventListener("click", () => applyTheme(!document.body.classList.contains("dark")));
   function closeSidebar() {
     $("sidebar").classList.remove("open");
     $("backdrop").classList.remove("visible");
@@ -519,10 +575,12 @@
   });
 
   loadConfig();
+  loadChat();
   state.keyOrigin = originOf(fields.endpoint.value.trim());
   $("max-tokens").value = fields.maxTokens.value;
   syncPreset();
   try { document.body.classList.toggle("dark", localStorage.getItem(`${storageKey}_dark`) === "true"); } catch {}
+  renderMessages();
   syncUI();
   updateInspector();
 })();

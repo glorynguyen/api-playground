@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="./styles.css" />
     <script src="./sse-parser.js" defer></script>
     <script src="./app.js" defer></script>
+    <script src="./compat.js" defer></script>
   </head>
   <body>
     <header class="topbar">
@@ -118,6 +119,7 @@
           <button class="tab active" type="button" data-tab="chat">Chat</button>
           <button class="tab" type="button" data-tab="curl">cURL &amp; JSON</button>
           <button class="tab" type="button" data-tab="inspector">Response Raw</button>
+          <button class="tab" type="button" data-tab="compat">Tương thích</button>
         </nav>
 
         <section id="panel-chat" class="panel chat-panel">
@@ -167,6 +169,17 @@
               <div><span>Độ dài văn bản</span><strong id="characters">—</strong></div>
             </div>
             <div class="code-card"><div class="code-heading"><span>Raw Response / SSE Events</span><button class="copy-button" type="button" data-copy="raw-preview">Sao chép</button></div><pre id="raw-preview" class="raw-preview">// Chưa có dữ liệu. Hãy gửi tin nhắn ở tab Chat.</pre></div>
+          </div>
+        </section>
+
+        <section id="panel-compat" class="panel scroll-panel hidden">
+          <div class="content-column">
+            <div class="panel-heading">
+              <div><h2>Kiểm tra tương thích</h2><p>Gửi khoảng 8 request thật tới endpoint và model đang chọn. Có tốn token.</p></div>
+              <button id="compat-run" class="button primary" type="button">Chạy kiểm tra</button>
+            </div>
+            <p id="compat-summary" class="muted small" role="status">Chưa chạy.</p>
+            <div id="compat-results" aria-live="polite"></div>
           </div>
         </section>
       </main>

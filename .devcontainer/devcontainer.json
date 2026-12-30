@@ -1,0 +1,11 @@
+{
+  "name": "api-playground",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:22",
+  "secrets": {
+    "FPT_API_KEY": { "description": "FPT AI API key, used by OpenCode" }
+  },
+  "postCreateCommand": "curl -fsSL https://opencode.ai/v2/install | bash",
+  "customizations": {
+    "vscode": { "extensions": ["saoudrizwan.claude-dev"] }
+  }
+}

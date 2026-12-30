@@ -1,0 +1,16 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "fpt/GLM-5.4",
+  "providers": {
+    "fpt": {
+      "name": "FPT AI",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://token-api.fpt.ai/v1",
+        "apiKey": "{env:FPT_API_KEY}"
+      },
+      "compatibility": { "maxTokensField": "max_tokens" },
+      "models": { "GLM-5.4": {} }
+    }
+  }
+}

@@ -5,7 +5,8 @@
 (() => {
   "use strict";
 
-  const INLINE = /`([^`]+)`|\*\*([^*]+)\*\*|\*([^*\s][^*]*?)\*|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g;
+  // "*" only opens or closes emphasis at a word edge, so "2*3*4" stays as typed.
+  const INLINE = /`([^`]+)`|(?<![\p{L}\p{M}\p{N}*])\*\*(?!\s)([^*]+)(?<!\s)\*\*|(?<![\p{L}\p{M}\p{N}*])\*(?![\s*])([^*]*?)(?<![\s*])\*(?![\p{L}\p{M}\p{N}*])|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/gu;
 
   // Splits a line into {t, v, href?} segments; only http(s) links become links.
   function inline(text) {
@@ -31,8 +32,8 @@
     let quote = [];
     let list = null;
     let code = null;
-    const flushParagraph = () => { if (paragraph.length) { blocks.push({ type: "para", inl: inline(paragraph.join(" ")) }); paragraph = []; } };
-    const flushQuote = () => { if (quote.length) { blocks.push({ type: "quote", inl: inline(quote.join(" ")) }); quote = []; } };
+    const flushParagraph = () => { if (paragraph.length) { blocks.push({ type: "para", inl: inline(paragraph.join("\n")) }); paragraph = []; } };
+    const flushQuote = () => { if (quote.length) { blocks.push({ type: "quote", inl: inline(quote.join("\n")) }); quote = []; } };
     const flushList = () => { if (list) { blocks.push(list); list = null; } };
     const flushAll = () => { flushParagraph(); flushQuote(); flushList(); };
     for (const line of String(text ?? "").split("\n")) {
@@ -52,13 +53,17 @@
       if (item) {
         flushParagraph(); flushQuote();
         const ordered = item[2] !== undefined;
-        if (!list || list.ordered !== ordered) { flushList(); list = { type: "list", ordered, items: [] }; }
+        if (!list || list.ordered !== ordered) {
+          flushList();
+          list = { type: "list", ordered, items: [] };
+          if (ordered && item[2] !== "1") list.start = Number(item[2]);
+        }
         list.items.push(inline(item[3].trim()));
         continue;
       }
       if (!line.trim()) { flushAll(); continue; }
       flushQuote(); flushList();
-      paragraph.push(line.trim());
+      paragraph.push(line.trimEnd()); // Keep line breaks and indentation.
     }
     if (code) { code.text = code.lines.join("\n"); blocks.push(code); }
     flushAll();
@@ -107,6 +112,7 @@
       if (block.type === "heading") { node = document.createElement(`h${block.level}`); appendInline(node, block.inl); }
       else if (block.type === "list") {
         node = document.createElement(block.ordered ? "ol" : "ul");
+        if (block.start !== undefined) node.start = block.start;
         for (const item of block.items) {
           const li = document.createElement("li");
           appendInline(li, item);

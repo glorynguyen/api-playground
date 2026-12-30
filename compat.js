@@ -36,13 +36,29 @@
 
   const errorText = (error) => (typeof error === "string" ? error : error?.message || JSON.stringify(error));
 
-  async function send(config, body) {
+  // Some servers echo the key back in error messages.
+  const redact = (text, key) => (key ? String(text).split(key).join("***") : String(text));
+  const clip = (text) => (text.length > 500 ? `${text.slice(0, 500)}…` : text);
+
+  async function send(config, body, trace = {}) {
+    // A retry reuses the trace, so drop what the previous attempt recorded.
+    Object.assign(trace, { request: body, http: undefined, finish: undefined, answer: undefined, ms: undefined });
+    const started = Date.now();
+    try {
+      return await exchange(config, body, trace);
+    } finally {
+      trace.ms = Date.now() - started;
+    }
+  }
+
+  async function exchange(config, body, trace) {
     const response = await config.fetch(config.endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.key}` },
       body: JSON.stringify(body),
       signal: config.signal,
     });
+    trace.http = response.status;
     const fail = (message) => Object.assign(new Error(message), { http: response.status });
     if (!response.ok) throw fail(`HTTP ${response.status}: ${(await response.text()).slice(0, 200)}`);
     const isJson = response.headers.get("content-type")?.includes("application/json");
@@ -54,7 +70,9 @@
         try { event = JSON.parse(data); } catch { return; }
         if (event?.error) failure ||= errorText(event.error);
         reply.text += event?.choices?.[0]?.delta?.content ?? "";
+        trace.finish = event?.choices?.[0]?.finish_reason ?? trace.finish;
       }, { signal: config.signal });
+      trace.answer = clip(redact(reply.text, config.key));
       if (failure) throw fail(failure);
       return { ...reply, done };
     }
@@ -62,6 +80,9 @@
     if (json?.error) throw fail(errorText(json.error));
     const choice = json?.choices?.[0];
     if (!choice) throw fail("Phản hồi không có choices");
+    trace.finish = choice.finish_reason;
+    const tools = choice.message?.tool_calls;
+    trace.answer = clip(redact(tools?.length ? JSON.stringify(tools) : choice.message?.content ?? "", config.key));
     return { streamed: false, message: choice.message, finish: choice.finish_reason, usage: json.usage };
   }
 
@@ -74,8 +95,10 @@
   async function runCompatChecks(config, onResult) {
     let tokenField = "max_tokens";
     const body = (request, limit = 200) => ({ model: config.model, [tokenField]: limit, ...request });
-    const basic = () => send(config, body(ask("Reply with the single word: OK")));
-    const report = (name, outcome) => onResult({ name, ...outcome });
+    const report = (name, outcome, evidence) =>
+      onResult({ name, status: outcome.status, note: redact(outcome.note, config.key), evidence });
+    const first = {};
+    const basic = () => send(config, body(ask("Reply with the single word: OK")), first);
     try {
       let reply;
       try {
@@ -87,31 +110,82 @@
       }
       report("chat cơ bản", textOf(reply)
         ? result("ok", tokenField === "max_tokens" ? "" : "Chỉ nhận max_completion_tokens, không nhận max_tokens")
-        : result("unknown", "Phản hồi hợp lệ nhưng không có text"));
+        : result("unknown", "Phản hồi hợp lệ nhưng không có text"), first);
     } catch (error) {
       if (config.signal?.aborted) return;
-      report("chat cơ bản", error.http ? result("fail", error.message) : describeError(error));
+      report("chat cơ bản", error.http ? result("fail", error.message) : describeError(error), first);
       for (const check of checks) report(check.name, result("skip", "Chat cơ bản chưa chạy được"));
       return;
     }
     for (const check of checks) {
       if (config.signal?.aborted) return;
+      const trace = {};
       try {
-        report(check.name, check.verify(await send(config, body(check.request, check.limit))));
+        report(check.name, check.verify(await send(config, body(check.request, check.limit), trace)), trace);
       } catch (error) {
         if (config.signal?.aborted) return;
-        report(check.name, describeError(error));
+        report(check.name, describeError(error), trace);
       }
     }
   }
 
+  // Markdown report for sharing. Holds no key, and drops the URL's query string.
+  function buildCompatReport({ model, endpoint, date, rows }) {
+    let target = endpoint;
+    try { const url = new URL(endpoint); target = url.origin + url.pathname; } catch {}
+    const cell = (value) => String(value ?? "").replace(/\|/g, "\\|").replace(/\s+/g, " ");
+    const lines = rows.map(({ name, status, note, evidence = {} }) =>
+      `| ${[name, LABELS[status], note, evidence.http, evidence.finish, evidence.ms].map(cell).join(" | ")} |`);
+    return [
+      `# Kiểm tra tương thích: ${model}`, "", `- Endpoint: ${target}`, `- Thời điểm: ${date}`, "",
+      "| Mục | Kết quả | Ghi chú | HTTP | finish_reason | ms |", "|---|---|---|---|---|---|", ...lines, "",
+    ].join("\n");
+  }
+
+  globalThis.buildCompatReport = buildCompatReport;
   globalThis.runCompatChecks = runCompatChecks;
   if (typeof document === "undefined") return;
 
   const $ = (id) => document.getElementById(id);
   let controller = null;
+  let rows = [];
+  let tested = null;
 
-  function addRow({ name, status, note }) {
+  const copyButton = document.createElement("button");
+  copyButton.type = "button";
+  copyButton.className = "copy-button hidden";
+  copyButton.textContent = "Sao chép báo cáo";
+  $("compat-summary").after(copyButton);
+  copyButton.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(buildCompatReport({ ...tested, rows }));
+      copyButton.textContent = "Đã sao chép";
+    } catch {
+      copyButton.textContent = "Không sao chép được";
+    }
+  });
+
+  function evidenceBlock({ request, http, finish, answer, ms }) {
+    const details = document.createElement("details");
+    const label = document.createElement("summary");
+    label.className = "muted small";
+    label.textContent = "Chi tiết";
+    const pre = document.createElement("pre");
+    pre.style.whiteSpace = "pre-wrap";
+    pre.style.overflowWrap = "anywhere";
+    pre.textContent = [
+      `HTTP: ${http ?? "không có phản hồi"} · ${ms} ms`,
+      `finish_reason: ${finish ?? "không có"}`,
+      `Trả lời: ${answer || "(trống)"}`,
+      `Request: ${JSON.stringify(request, null, 2)}`,
+    ].join("\n");
+    details.append(label, pre);
+    return details;
+  }
+
+  function addRow(entry) {
+    const { name, status, note, evidence } = entry;
+    rows.push(entry);
     const row = document.createElement("div");
     const heading = document.createElement("div");
     heading.className = "field-heading";
@@ -129,6 +203,7 @@
       detail.textContent = note;
       row.append(detail);
     }
+    if (evidence) row.append(evidenceBlock(evidence));
     $("compat-results").append(row);
   }
 
@@ -139,6 +214,8 @@
     const model = $("model").value.trim();
     const summary = $("compat-summary");
     $("compat-results").replaceChildren();
+    copyButton.classList.add("hidden");
+    rows = [];
     if (!endpoint.startsWith("https://") || !key || !model) {
       summary.textContent = "Cần endpoint https://, API key và tên model.";
       return;
@@ -146,9 +223,12 @@
     controller = new AbortController();
     $("compat-run").textContent = "Dừng";
     summary.textContent = `Đang kiểm tra ${model} · ${endpoint}`;
+    tested = { model, endpoint, date: new Date().toISOString() };
     await runCompatChecks({ endpoint, key, model, signal: controller.signal, fetch: (...args) => fetch(...args) }, addRow);
     summary.textContent = `${controller.signal.aborted ? "Đã dừng" : "Đã kiểm tra"}: ${model} · ${endpoint}`;
     $("compat-run").textContent = "Chạy kiểm tra";
+    copyButton.textContent = "Sao chép báo cáo";
+    copyButton.classList.toggle("hidden", rows.length === 0);
     controller = null;
   });
 })();
